@@ -113,13 +113,16 @@ async function rpc(accessToken, method, params) {
 /**
  * Whether a 30-day answer lacks rows its 7-day answer has, in the week's first table. The
  * month's table is the one with the same first two columns: a week of naps alone starts
- * with the naps table, a month with the nights.
+ * with the naps table, a month with the nights. Rows dated in UTC aren't counted: a recovery
+ * is dated that way when its cycle is older than the question asked for, and by its own day,
+ * which may be outside the period, when a longer question finds the cycle.
  */
 function fewerRows(month, week) {
 	const [first] = tables(week);
 	if (!first) return false;
 	const same = tables(month).find(({ header }) => header[0] === first.header[0] && header[1] === first.header[1]);
-	return (same?.rows.length ?? 0) < first.rows.length;
+	const count = table => table?.rows.filter(([date]) => !date.includes('(UTC)')).length ?? 0;
+	return count(same) < count(first);
 }
 
 /** The first clause of an error thrown in this script. Never for the server's text: see toolError(). */
@@ -139,12 +142,15 @@ const KNOWN_ERRORS = [
 	['Unexpected answer from WHOOP', 'WHOOP answered something unexpected'],
 ];
 
+/** Where the client's messages give an HTTP status. Only there: elsewhere a number could be WHOOP's own text. */
+const STATUS = /^WHOOP (?:is unavailable right now|refused the request) \((?:the token endpoint|[A-Z]+ [\w/]+) answered (\d{3})\b/;
+
 /** A tool error in this script's words: the server's text can quote WHOOP, and the report goes into a public issue. */
 function toolError(text) {
 	const message = text.replace(/^Error:\s*/, '');
 	const known = KNOWN_ERRORS.find(([start]) => message.startsWith(start));
 	if (!known) return "one this check doesn't know; the server's log has it";
-	const status = /^[^:]*\banswered (\d{3})\b/.exec(message)?.[1];
+	const status = STATUS.exec(message)?.[1];
 	return `${known[1]}${status ? ` (HTTP ${status})` : ''}`;
 }
 

@@ -90,6 +90,15 @@ describe('the WHOOP OpenAPI drift check', () => {
 		assert.match(out, /4 difference\(s\)/);
 	});
 
+	it('reads every part of a schema that extends another', () => {
+		const spec = matchingSpec();
+		spec.components.schemas.Recovery.properties.score = { allOf: [ref('RecoveryScore'), { properties: { readiness: { type: 'number' } } }] };
+		const { status, out } = run(spec);
+		assert.equal(status, 1);
+		assert.match(out, /DRIFT RecoveryScore\.readiness: WHOOP sends it, WhoopRecovery\.score lacks it/);
+		assert.match(out, /1 difference\(s\)/);
+	});
+
 	it('follows the endpoints, so a replaced schema is noticed while the old one is still in the spec', () => {
 		const spec = matchingSpec();
 		const { strain: _, ...score } = spec.components.schemas.WorkoutScore.properties;

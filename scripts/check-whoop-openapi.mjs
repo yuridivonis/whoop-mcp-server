@@ -61,25 +61,32 @@ async function spec() {
 
 const { paths = {}, components = {} } = await spec();
 const ours = declaredFields();
-const compared = new Set();
+let compared = 0;
 let drift = 0;
 function report(difference) {
 	console.log(`DRIFT ${difference}`);
 	drift++;
 }
 
-/** The schema a node of the spec stands for, following a reference, with the name to report it by. */
-function resolve(node, where) {
-	const name = (node?.$ref ?? node?.allOf?.[0]?.$ref)?.split('/').pop();
-	return name ? { name, schema: components.schemas?.[name] } : { name: where, schema: node };
+const referenced = node => node?.$ref?.split('/').pop();
+
+/** The fields of a schema, following references and joining the parts of an allOf; undefined when it has none. */
+function properties(node) {
+	if (node?.$ref) return properties(components.schemas?.[referenced(node)]);
+	const parts = [...(node?.allOf ?? []).map(properties), node?.properties].filter(Boolean);
+	return parts.length > 0 ? Object.assign({}, ...parts) : undefined;
+}
+
+/** The name to report a schema by: its own, the one it extends, or where it was found. */
+function nameOf(node, where) {
+	return referenced(node) ?? node?.allOf?.map(referenced).find(Boolean) ?? where;
 }
 
 /** Compares a schema's fields with the type at `path` in types.ts, then the objects nested in both. */
 function compare(node, path, where) {
-	const { name, schema } = resolve(node, where);
-	if (compared.has(`${name} ${path}`)) return;
-	compared.add(`${name} ${path}`);
-	const theirs = schema?.properties;
+	compared++;
+	const name = nameOf(node, where);
+	const theirs = properties(node);
 	const mine = ours.get(path);
 	if (!theirs) return report(`${name}: no longer in WHOOP's spec`);
 	if (!mine) return report(`${path}: not declared in types.ts`);
@@ -96,8 +103,8 @@ for (const [endpoint, type] of Object.entries({ ...PAGES, ...OBJECTS })) {
 	if (!(endpoint in PAGES)) { compare(answer, type, endpoint); continue; }
 	// Without next_token the client would stop after one page.
 	compare(answer, 'WhoopPage', endpoint);
-	const { name, schema } = resolve(answer, endpoint);
-	if (schema?.properties?.records) compare(schema.properties.records.items, type, `${name}.records`);
+	const records = properties(answer)?.records;
+	if (records) compare(records.items, type, `${nameOf(answer, endpoint)}.records`);
 }
-console.log(drift === 0 ? `OK: ${compared.size} WHOOP schemas match the client's types.` : `${drift} difference(s).`);
+console.log(drift === 0 ? `OK: ${compared} WHOOP schemas match the client's types.` : `${drift} difference(s).`);
 process.exit(drift === 0 ? 0 : 1);

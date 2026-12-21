@@ -37,16 +37,16 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.26.0",
     "@yuridivonis/whoop-client": "0.0.0",
-    "better-sqlite3": "^13.0.3",
+    "better-sqlite3": "^13.2.0",
     "express": "^4.21.0",
-    "express-rate-limit": "^8.7.0"
+    "express-rate-limit": "^8.7.6"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
     "@types/express": "^5.0.0",
-    "@types/node": "^22.20.4",
-    "fast-check": "^4.10.2",
-    "tsx": "^4.23.15",
+    "@types/node": "^22.20.8",
+    "fast-check": "^4.11.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.2"
   },
   "engines": {

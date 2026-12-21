@@ -15,13 +15,13 @@ export function tables(text) {
 	const found = [];
 	const lines = text.split('\n');
 	for (let i = 0; i < lines.length; i++) {
-		if (!lines[i].startsWith('| ') || !/^\|[-|]+\|$/.test(lines[i + 1] ?? '')) continue;
+		if (!lines[i].startsWith('| ') || !/^\|(?: *:?-+:? *\|)+ *$/.test(lines[i + 1] ?? '')) continue;
 		// As Markdown reads it: every pipe starts a new cell, unless it's escaped.
 		const cells = line => line.trimEnd().slice(1, -1).split(/(?<!\\)\|/).map(cell => cell.trim());
 		const header = cells(lines[i]);
 		const rows = [];
 		for (let j = i + 2; j < lines.length && lines[j].startsWith('| '); j++) rows.push(cells(lines[j]));
-		found.push({ header, separators: lines[i + 1].slice(1, -1).split('|').length, rows, line: i + 1 });
+		found.push({ header, separators: cells(lines[i + 1]).length, rows, line: i + 1 });
 		i += 1 + rows.length;
 	}
 	return found;
@@ -50,7 +50,7 @@ export function problems(text) {
 		if (token.test(text)) found.push(`contains "${bad}"`);
 	}
 	if (/(^|[\s|(])-0(\.0+)?(?=$|[\s|)%,°]|\.(?!\d))/m.test(text)) found.push('contains a negative zero like "-0" or "-0.0"');
-	if (/\|[ \t]*\|/.test(text)) found.push('an empty table cell');
+	if (tables(text).some(({ header, rows }) => [header, ...rows].some(row => row.includes('')))) found.push('an empty table cell');
 	for (const table of tables(text)) {
 		if (table.separators !== table.header.length) found.push(`table at line ${table.line}: the separator has ${table.separators} columns, the header ${table.header.length}`);
 		for (const [n, row] of table.rows.entries()) {

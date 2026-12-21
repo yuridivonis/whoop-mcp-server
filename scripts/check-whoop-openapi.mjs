@@ -15,26 +15,18 @@ import { createRequire } from 'node:module';
 const SPEC_URL = 'https://api.prod.whoop.com/developer/doc/openapi.json';
 const TYPES = new URL('../packages/whoop-client/src/types.ts', import.meta.url);
 
-// WHOOP schema → our interface, and the nested score objects.
-const MAP = {
-	Cycle: 'WhoopCycle',
-	CycleScore: 'WhoopCycle.score',
-	Recovery: 'WhoopRecovery',
-	RecoveryScore: 'WhoopRecovery.score',
-	Sleep: 'WhoopSleep',
-	SleepScore: 'WhoopSleep.score',
-	SleepStageSummary: 'WhoopSleep.score.stage_summary',
-	SleepNeeded: 'WhoopSleep.score.sleep_needed',
-	WorkoutV2: 'WhoopWorkout',
-	WorkoutScore: 'WhoopWorkout.score',
-	ZoneDurations: 'WhoopWorkout.score.zone_durations',
-	UserBasicProfile: 'WhoopProfile',
-	UserBodyMeasurement: 'WhoopBodyMeasurement',
-	// The list envelopes: without next_token the client would stop after one page.
-	PaginatedCycleResponse: 'WhoopPage',
-	PaginatedSleepResponse: 'WhoopPage',
-	RecoveryCollection: 'WhoopPage',
-	WorkoutCollection: 'WhoopPage',
+// What each endpoint answers, as the client's types declare it: a page of records for the
+// four the client reads, one object for the two it only has types for. The comparison follows
+// the spec from here, so it covers the schemas WHOOP answers with now, whatever their names.
+const PAGES = {
+	'/v2/cycle': 'WhoopCycle',
+	'/v2/recovery': 'WhoopRecovery',
+	'/v2/activity/sleep': 'WhoopSleep',
+	'/v2/activity/workout': 'WhoopWorkout',
+};
+const OBJECTS = {
+	'/v2/user/profile/basic': 'WhoopProfile',
+	'/v2/user/measurement/body': 'WhoopBodyMeasurement',
 };
 
 const ts = createRequire(import.meta.url)('typescript');
@@ -67,16 +59,45 @@ async function spec() {
 	return response.json();
 }
 
-const schemas = (await spec()).components?.schemas ?? {};
+const { paths = {}, components = {} } = await spec();
 const ours = declaredFields();
+const compared = new Set();
 let drift = 0;
-for (const [schema, path] of Object.entries(MAP)) {
-	const theirs = new Set(Object.keys(schemas[schema]?.properties ?? {}));
-	const mine = ours.get(path);
-	if (!schemas[schema]) { console.log(`DRIFT ${schema}: no longer in WHOOP's spec`); drift++; continue; }
-	if (!mine) { console.log(`DRIFT ${path}: not declared in types.ts`); drift++; continue; }
-	for (const field of theirs) if (!mine.has(field)) { console.log(`DRIFT ${schema}.${field}: WHOOP sends it, ${path} lacks it`); drift++; }
-	for (const field of mine) if (!theirs.has(field)) { console.log(`DRIFT ${path}.${field}: declared, but not in WHOOP's ${schema}`); drift++; }
+function report(difference) {
+	console.log(`DRIFT ${difference}`);
+	drift++;
 }
-console.log(drift === 0 ? `OK: ${Object.keys(MAP).length} WHOOP schemas match the client's types.` : `${drift} difference(s).`);
+
+/** The schema a node of the spec stands for, following a reference, with the name to report it by. */
+function resolve(node, where) {
+	const name = (node?.$ref ?? node?.allOf?.[0]?.$ref)?.split('/').pop();
+	return name ? { name, schema: components.schemas?.[name] } : { name: where, schema: node };
+}
+
+/** Compares a schema's fields with the type at `path` in types.ts, then the objects nested in both. */
+function compare(node, path, where) {
+	const { name, schema } = resolve(node, where);
+	if (compared.has(`${name} ${path}`)) return;
+	compared.add(`${name} ${path}`);
+	const theirs = schema?.properties;
+	const mine = ours.get(path);
+	if (!theirs) return report(`${name}: no longer in WHOOP's spec`);
+	if (!mine) return report(`${path}: not declared in types.ts`);
+	for (const field of Object.keys(theirs)) if (!mine.has(field)) report(`${name}.${field}: WHOOP sends it, ${path} lacks it`);
+	for (const field of mine) {
+		if (!(field in theirs)) report(`${path}.${field}: declared, but not in WHOOP's ${name}`);
+		else if (ours.has(`${path}.${field}`)) compare(theirs[field], `${path}.${field}`, `${name}.${field}`);
+	}
+}
+
+for (const [endpoint, type] of Object.entries({ ...PAGES, ...OBJECTS })) {
+	const answer = paths[endpoint]?.get?.responses?.['200']?.content?.['application/json']?.schema;
+	if (!answer) { report(`GET ${endpoint}: no longer in WHOOP's spec`); continue; }
+	if (!(endpoint in PAGES)) { compare(answer, type, endpoint); continue; }
+	// Without next_token the client would stop after one page.
+	compare(answer, 'WhoopPage', endpoint);
+	const { name, schema } = resolve(answer, endpoint);
+	if (schema?.properties?.records) compare(schema.properties.records.items, type, `${name}.records`);
+}
+console.log(drift === 0 ? `OK: ${compared.size} WHOOP schemas match the client's types.` : `${drift} difference(s).`);
 process.exit(drift === 0 ? 0 : 1);

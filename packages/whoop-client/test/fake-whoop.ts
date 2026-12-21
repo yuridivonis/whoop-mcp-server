@@ -43,6 +43,8 @@ export class FakeWhoop {
 	refuseClientWith?: number;
 	/** How long each API request takes, so that requests made together overlap. */
 	delayMs = 0;
+	/** An endpoint that never answers, such as "/v2/cycle". */
+	stallOn?: string;
 	private issued = 0;
 
 	readonly fetch: typeof fetch = async (input, init) => {
@@ -57,6 +59,7 @@ export class FakeWhoop {
 
 		this.requests.push(url);
 		if (this.delayMs) await new Promise(resolve => setTimeout(resolve, this.delayMs));
+		if (this.stallOn && url.pathname.endsWith(this.stallOn)) await new Promise(() => {});
 		if (this.failWith) return json({ error: 'failed' }, this.failWith);
 
 		if (init?.method === 'DELETE' && url.pathname === `${API_PATH}/v2/user/access`) return new Response(null, { status: 204 });

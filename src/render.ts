@@ -131,8 +131,8 @@ export function table(columns: string[], rows: string[][]): string {
 	const keep = columns.map((column, i) => !OPTIONAL_COLUMNS.has(column) || rows.some(row => row[i] !== MISSING));
 	const header = columns.filter((_, i) => keep[i]);
 	const lines = [`| ${header.join(' | ')} |`, `|${header.map(() => '---').join('|')}|`];
-	// A pipe inside a cell (only WHOOP's own words could have one) would start a new column.
-	for (const row of rows) lines.push(`| ${row.filter((_, i) => keep[i]).map(cell => cell.replace(/\|/g, '\\|')).join(' | ')} |`);
+	// A pipe inside a cell (only WHOOP's own words could have one) would start a new column, so it's escaped, and so is a backslash.
+	for (const row of rows) lines.push(`| ${row.filter((_, i) => keep[i]).map(cell => cell.replace(/[\\|]/g, '\\$&')).join(' | ')} |`);
 	return `${lines.join('\n')}\n`;
 }
 

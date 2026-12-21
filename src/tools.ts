@@ -7,6 +7,7 @@ import {
 	parseOffset,
 	timeAsleepMilli,
 	type WhoopClient,
+	type WhoopCycle,
 	type WhoopQuery,
 	type WhoopRecovery,
 	type WhoopScope,
@@ -120,7 +121,7 @@ function period(days: number, now: number): { firstDay: (fetched: Dated[]) => st
 	return {
 		firstDay: fetched => {
 			const [newest] = fetched
-				.filter(record => readable(record.start) && parseOffset(record.timezone_offset) !== null)
+				.filter(record => readable(record.start) && record.timezone_offset && parseOffset(record.timezone_offset) !== null)
 				.sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
 			const today = localDate(new Date(now).toISOString(), newest?.timezone_offset ?? null);
 			// Whole calendar days back, as YYYY-MM-DD, so a record's day compares to it as a plain string.
@@ -128,6 +129,24 @@ function period(days: number, now: number): { firstDay: (fetched: Dated[]) => st
 		},
 		query: { start: new Date(Date.parse(since) - CYCLE_LEAD_DAYS * DAY_MS).toISOString() },
 	};
+}
+
+/** How long an answer waits for the latest cycle, which only helps to place its period. */
+const LATEST_CYCLE_WAIT_MS = 3_000;
+
+/**
+ * The latest cycle, for the tools that don't list cycles: it knows the user's clock now, even
+ * when their last workout or sleep was before a flight or a clock change. Empty when WHOOP
+ * fails or is slow to send it; the answer then goes by its own records.
+ */
+async function latestCycle(client: WhoopClient): Promise<WhoopCycle[]> {
+	let timer: NodeJS.Timeout | undefined;
+	const tooLate = new Promise<WhoopCycle[]>(resolve => { timer = setTimeout(() => resolve([]), LATEST_CYCLE_WAIT_MS); });
+	try {
+		return await Promise.race([client.cycles({ limit: 1 }).catch(() => []), tooLate]);
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 const wakeDayOf = (record: Dated): string => wakeDay(record.start, record.timezone_offset);
@@ -373,9 +392,9 @@ export function createMcpServer({ client, authStates, redirectUri, whoopConfigur
 					const days = validateDays(typedArgs.days);
 					const { firstDay, query } = period(days, now());
 					// A night counts toward the day the user woke up; a nap toward the day it started.
-					const fetched = await client.sleeps(query);
+					const [fetched, latest] = await Promise.all([client.sleeps(query), latestCycle(client)]);
 					const unreadable = fetched.filter(sleep => !readable(sleep.start, sleep.end)).length;
-					const first = firstDay(fetched);
+					const first = firstDay([...fetched, ...latest]);
 					const all = fetched
 						.filter(sleep => readable(sleep.start, sleep.end) && sleepDayOf(sleep) >= first)
 						.sort(newestFirst(sleepDayOf));
@@ -475,11 +494,9 @@ export function createMcpServer({ client, authStates, redirectUri, whoopConfigur
 				case 'get_workouts': {
 					const days = validateDays(typedArgs.days);
 					const { firstDay, query } = period(days, now());
-					// The latest cycle knows the user's clock now, even when the last workout was before a flight or a
-					// clock change. It only helps to place the period, so the workouts are answered without it too.
-					const [fetchedWorkouts, latestCycle] = await Promise.all([client.workouts(query), client.cycles({ limit: 1 }).catch(() => [])]);
+					const [fetchedWorkouts, latest] = await Promise.all([client.workouts(query), latestCycle(client)]);
 					const unreadable = fetchedWorkouts.filter(workout => !readable(workout.start, workout.end)).length;
-					const first = firstDay([...fetchedWorkouts, ...latestCycle]);
+					const first = firstDay([...fetchedWorkouts, ...latest]);
 					const workouts = fetchedWorkouts
 						.filter(workout => readable(workout.start, workout.end) && startDayOf(workout) >= first)
 						.sort(newestFirst(startDayOf));

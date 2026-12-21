@@ -443,6 +443,31 @@ describe('live data', () => {
 		whoop.records.cycles.push({ ...cycle, start: '2026-11-02T04:00:00Z', end: null, timezone_offset: '-05:00' });
 
 		assert.match((await call('get_workouts', { days: 7 })).text, /\| Tue, Oct 27 \|/, 'it is still Nov 2 for the user');
+
+		// The same for the nights: Oct 27's, and the last one recorded, both at the old offset.
+		for (const [id, start, end] of [['first', '2026-10-27T03:00:00Z', '2026-10-27T11:00:00Z'], ['last', '2026-10-31T03:00:00Z', '2026-10-31T11:00:00Z']]) {
+			whoop.records.sleeps.push({ ...night(0, 70).sleep, id, start, end, timezone_offset: '-04:00' });
+		}
+		assert.match((await call('get_sleep_analysis', { days: 7 })).text, /\| Tue, Oct 27 \|/);
+	});
+
+	it("doesn't take the user's clock from a record without an offset", async t => {
+		// 21:00 on Monday in New York, already Tuesday in UTC.
+		const { whoop, call } = await connect(t, { now: () => Date.parse('2026-10-06T01:00:00Z') });
+		addRun(whoop, 'monday', '2026-10-05T12:00:00Z', '-04:00');
+		addRun(whoop, 'no offset', '2026-10-05T23:00:00Z', '');
+		assert.match((await call('get_workouts', { days: 1 })).text, /\| Mon, Oct 5 \| 08:00 \|/);
+	});
+
+	it('answers with the workouts when WHOOP never sends the latest cycle', async t => {
+		const { whoop, call } = await connect(t);
+		addRun(whoop, 'run', night(0, 70).sleep.end, '+08:00');
+		whoop.stallOn = '/v2/cycle';
+		t.mock.timers.enable({ apis: ['setTimeout'] });
+		const answer = call('get_workouts', { days: 7 });
+		while (whoop.count('/v2/cycle') === 0) await new Promise(resolve => { setImmediate(resolve); });
+		t.mock.timers.tick(3_000);
+		assert.match((await answer).text, /## Totals \(1 workouts\)/);
 	});
 
 	it('keeps the latest night of someone who sleeps in the afternoon, though it counts toward tomorrow', async t => {
@@ -467,9 +492,9 @@ describe('live data', () => {
 	it('keeps a pipe in an activity name inside its cell', async t => {
 		const { whoop, call } = await connect(t);
 		addRun(whoop, 'odd', night(0, 70).sleep.end, '+08:00');
-		whoop.records.workouts[0].sport_name = 'track|field';
+		whoop.records.workouts[0].sport_name = 'track|field\\';
 		const { text } = await call('get_workouts', { days: 7 });
-		assert.match(text, /\| Track\\\|field \|/);
+		assert.ok(text.includes('| Track\\|field\\\\ |'), text);
 		assert.deepEqual(problems(text), []);
 	});
 

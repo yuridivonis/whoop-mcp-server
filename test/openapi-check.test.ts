@@ -10,7 +10,7 @@ import ts from 'typescript';
 const SCRIPT = fileURLToPath(new URL('../scripts/check-whoop-openapi.mjs', import.meta.url));
 const TYPES = fileURLToPath(new URL('../packages/whoop-client/src/types.ts', import.meta.url));
 
-// The same map the script holds, so the fixture below mirrors the client's types exactly.
+// WHOOP's schema names and the type each one matches, so the fixture below mirrors the client's types exactly.
 const MAP: Record<string, string> = {
 	Cycle: 'WhoopCycle', CycleScore: 'WhoopCycle.score', Recovery: 'WhoopRecovery', RecoveryScore: 'WhoopRecovery.score',
 	Sleep: 'WhoopSleep', SleepScore: 'WhoopSleep.score', SleepStageSummary: 'WhoopSleep.score.stage_summary', SleepNeeded: 'WhoopSleep.score.sleep_needed',
@@ -32,7 +32,16 @@ function declaredFields(path: string): string[] {
 	return members.filter(ts.isPropertySignature).map(m => m.name.getText(source));
 }
 
-type Spec = { components: { schemas: Record<string, { properties: Record<string, object> }> } };
+// WHOOP's endpoints with the schema each answers with, and what a page's records are.
+const ENDPOINTS: Record<string, string> = {
+	'/v2/cycle': 'PaginatedCycleResponse', '/v2/recovery': 'RecoveryCollection', '/v2/activity/sleep': 'PaginatedSleepResponse',
+	'/v2/activity/workout': 'WorkoutCollection', '/v2/user/profile/basic': 'UserBasicProfile', '/v2/user/measurement/body': 'UserBodyMeasurement',
+};
+const RECORDS: Record<string, string> = { PaginatedCycleResponse: 'Cycle', RecoveryCollection: 'Recovery', PaginatedSleepResponse: 'Sleep', WorkoutCollection: 'WorkoutV2' };
+
+const ref = (schema: string) => ({ $ref: `#/components/schemas/${schema}` });
+
+type Spec = { paths: Record<string, object>; components: { schemas: Record<string, { properties: Record<string, object> }> } };
 
 /** A spec whose every mapped schema has exactly the client's fields. */
 function matchingSpec(): Spec {
@@ -42,7 +51,14 @@ function matchingSpec(): Spec {
 		assert.ok(fields.length > 0, `${path} has fields`);
 		schemas[schema] = { properties: Object.fromEntries(fields.map(field => [field, { type: 'string' }])) };
 	}
-	return { components: { schemas } };
+	for (const [schema, path] of Object.entries(MAP)) {
+		const parent = Object.keys(MAP).find(name => MAP[name] === path.slice(0, path.lastIndexOf('.')));
+		if (parent) schemas[parent].properties[path.slice(path.lastIndexOf('.') + 1)] = ref(schema);
+	}
+	for (const [page, record] of Object.entries(RECORDS)) schemas[page].properties.records = { type: 'array', items: ref(record) };
+	const paths = Object.fromEntries(Object.entries(ENDPOINTS).map(([path, schema]) =>
+		[path, { get: { responses: { 200: { content: { 'application/json': { schema: ref(schema) } } } } } }]));
+	return { paths, components: { schemas } };
 }
 
 function run(spec: Spec): { status: number | null; out: string } {
@@ -72,5 +88,20 @@ describe('the WHOOP OpenAPI drift check', () => {
 		assert.match(out, /DRIFT UserBodyMeasurement: no longer in WHOOP's spec/);
 		assert.match(out, /DRIFT WhoopPage\.next_token: declared, but not in WHOOP's WorkoutCollection/, 'without it, the client stops after one page');
 		assert.match(out, /4 difference\(s\)/);
+	});
+
+	it('follows the endpoints, so a replaced schema is noticed while the old one is still in the spec', () => {
+		const spec = matchingSpec();
+		const { strain: _, ...score } = spec.components.schemas.WorkoutScore.properties;
+		spec.components.schemas.WorkoutScoreV3 = { properties: { ...score, load: { type: 'number' } } };
+		spec.components.schemas.WorkoutV3 = { properties: { ...spec.components.schemas.WorkoutV2.properties, score: ref('WorkoutScoreV3') } };
+		spec.components.schemas.WorkoutCollection.properties.records = { type: 'array', items: ref('WorkoutV3') };
+		delete spec.paths['/v2/cycle'];
+		const { status, out } = run(spec);
+		assert.equal(status, 1);
+		assert.match(out, /DRIFT WorkoutScoreV3\.load: WHOOP sends it, WhoopWorkout\.score lacks it/);
+		assert.match(out, /DRIFT WhoopWorkout\.score\.strain: declared, but not in WHOOP's WorkoutScoreV3/);
+		assert.match(out, /DRIFT GET \/v2\/cycle: no longer in WHOOP's spec/);
+		assert.match(out, /3 difference\(s\)/);
 	});
 });

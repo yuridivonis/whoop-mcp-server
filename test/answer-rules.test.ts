@@ -47,6 +47,8 @@ describe('the answer rules', () => {
 
 	it('catch a ragged table, an empty cell, and a legend glued to a table', () => {
 		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Sat, Oct 4 | 45 | extra |'), ['table at line 1: row 1 has 3 cells, the header 2']);
+		assert.deepEqual(problems('| Date | Activity |\n|---|---|\n| Sat, Oct 4 | Track|Field |'), ['table at line 1: row 1 has 3 cells, the header 2'], 'a pipe starts a cell, spaces or not');
+		assert.deepEqual(problems('| Date | Activity |\n|---|---|\n| Sat, Oct 4 | Track\\|Field |'), [], 'unless it is escaped');
 		assert.deepEqual(problems('| Date | HRV |\n|---|\n| Sat, Oct 4 | 45 |'), ['table at line 1: the separator has 1 columns, the header 2'], 'Markdown would not show it as a table');
 		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Sat, Oct 4 |  |'), ['an empty table cell']);
 		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Sat, Oct 4 | 45 |\n🟢 legend'), ['line 4 follows a table without a blank line']);

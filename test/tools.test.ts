@@ -435,6 +435,44 @@ describe('live data', () => {
 		assert.match(text, /## Totals \(2 workouts\)/);
 	});
 
+	it('places the period on the clock of the latest cycle when the last workout was before a clock change', async t => {
+		const { whoop, call } = await connect(t, { now: () => Date.parse('2026-11-03T04:30:00Z') });
+		addRun(whoop, 'first day', '2026-10-27T12:00:00Z', '-04:00');
+		addRun(whoop, 'last', '2026-10-30T12:00:00Z', '-04:00');
+		const { cycle } = night(0, 70);
+		whoop.records.cycles.push({ ...cycle, start: '2026-11-02T04:00:00Z', end: null, timezone_offset: '-05:00' });
+
+		assert.match((await call('get_workouts', { days: 7 })).text, /\| Tue, Oct 27 \|/, 'it is still Nov 2 for the user');
+	});
+
+	it('keeps the latest night of someone who sleeps in the afternoon, though it counts toward tomorrow', async t => {
+		// Asleep 13:00 to 20:00 in Singapore, asked at 21:00: twelve hours after falling asleep is tomorrow.
+		const { whoop, call } = await connect(t, { now: () => Date.parse('2026-10-05T13:00:00Z') });
+		const shift = night(0, 77);
+		shift.cycle.start = shift.sleep.start = '2026-10-05T05:00:00Z';
+		shift.sleep.end = shift.recovery.created_at = '2026-10-05T12:00:00Z';
+		addNights(whoop, [shift]);
+		assert.match((await call('get_recovery_trends', { days: 1 })).text, /\| Tue, Oct 6 \| 77% \|/);
+	});
+
+	it("dates a recovery by its cycle's start even when the cycle's end can't be read", async t => {
+		const { whoop, call } = await connect(t, { now: () => utcMidnight(0) + 12 * HOUR });
+		const late = night(3, 66);
+		late.cycle.end = 'not a date';
+		late.recovery.created_at = new Date(utcMidnight(0) + 2 * HOUR).toISOString();
+		addNights(whoop, [late]);
+		assert.match((await call('get_recovery_trends', { days: 7 })).text, new RegExp(`\\| ${label(utcMidnight(-3))} \\| 66% \\|`));
+	});
+
+	it('keeps a pipe in an activity name inside its cell', async t => {
+		const { whoop, call } = await connect(t);
+		addRun(whoop, 'odd', night(0, 70).sleep.end, '+08:00');
+		whoop.records.workouts[0].sport_name = 'track|field';
+		const { text } = await call('get_workouts', { days: 7 });
+		assert.match(text, /\| Track\\\|field \|/);
+		assert.deepEqual(problems(text), []);
+	});
+
 	it('lists rows by the day they show, also across the date line', async t => {
 		// A morning run in Tokyo on Oct 2, then a flight east: the run in Honolulu came later, and shows Oct 1.
 		const { whoop, call } = await connect(t, { now: () => Date.parse('2026-10-02T12:00:00Z') });
@@ -521,7 +559,9 @@ describe('live data', () => {
 		const reply = await call('get_workouts');
 		assert.equal(reply.text, 'Whoop authorization expired. Use the get_auth_url tool to reconnect.');
 		assert.equal(reply.isError, false);
-		assert.equal(whoop.requests.length, 2, 'one retry after the refresh, never more');
+		// The workouts, and the latest cycle that places the period.
+		for (const path of ['/v2/activity/workout', '/v2/cycle']) assert.equal(whoop.count(path), 2, `${path}: one retry after the refresh, never more`);
+		assert.equal(whoop.requests.length, 4);
 	});
 
 	it('says WHOOP is unavailable instead of showing older data, and logs it', async t => {

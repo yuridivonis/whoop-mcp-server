@@ -3,7 +3,7 @@
  * Asks a running Whoop MCP Server, connected to a real WHOOP account, every question the
  * tools answer, and checks the answers against the rules in answer-rules.mjs. Nothing from
  * the answers is printed, saved or put in an issue: the report names the question and the
- * kind of problem, in the script's own words or the server's own first words.
+ * kind of problem, in the script's own words.
  *
  *   LIVE_CHECK_URL        the server, e.g. https://whoop.example.up.railway.app
  *   LIVE_CHECK_PASSWORD   its MCP_AUTH_PASSWORD
@@ -45,8 +45,9 @@ if (!safeAddress(base)) {
 	process.exit(2);
 }
 
+/** Redirects are never followed: one could carry the password, the code or the token to another address. */
 function timed(url, init) {
-	return fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+	return fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
 }
 
 /** A response's JSON body, or an error in fixed words: a proxy page must not reach the report. */
@@ -74,7 +75,7 @@ async function signIn() {
 		client_id, redirect_uri: REDIRECT_URI, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256',
 		state: 'live-check', password, consent: 'yes',
 	});
-	const authorized = await timed(`${base}/authorize`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form, redirect: 'manual' });
+	const authorized = await timed(`${base}/authorize`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form });
 	const code = new URL(authorized.headers.get('location') ?? 'http://none', REDIRECT_URI).searchParams.get('code');
 	if (!code) throw new Error(`sign-in answered ${authorized.status} without a code (wrong LIVE_CHECK_PASSWORD?)`);
 
@@ -104,7 +105,7 @@ async function rpc(accessToken, method, params) {
 		throw new Error(`${method} answered something other than JSON`);
 	}
 	if (!message || typeof message !== 'object') throw new Error(`${method} answered something other than a JSON-RPC message`);
-	if (message.error) throw new Error(`${method} failed: ${message.error.message}`);
+	if (message.error) throw new Error(`${method} answered a JSON-RPC error${Number.isInteger(message.error.code) ? ` (${message.error.code})` : ''}`);
 	if (!message.result) throw new Error(`${method} answered without a result`);
 	return message.result;
 }
@@ -121,15 +122,30 @@ function fewerRows(month, week) {
 	return (same?.rows.length ?? 0) < first.rows.length;
 }
 
-/** An error message's first clause: the server's own words, never a body WHOOP or anyone else sent. */
+/** The first clause of an error thrown in this script. Never for the server's text: see toolError(). */
 function firstClause(text) {
-	return text.replace(/^Error:\s*/, '').split('\n')[0].split(/:\s|:$|\.\s/)[0].slice(0, 120);
+	return text.split('\n')[0].split(/:\s|:$|\.\s/)[0].slice(0, 120);
 }
 
-/** A tool error's own words. What it puts in brackets can come from WHOOP, so only an HTTP status is kept from there. */
+/** How the tools' errors begin (src/whoop-messages.ts and the WHOOP client), and what the report says for each. */
+const KNOWN_ERRORS = [
+	['WHOOP is unavailable right now', 'WHOOP is unavailable'],
+	["WHOOP didn't answer within", "WHOOP didn't answer in time"],
+	["Couldn't reach WHOOP", "the server couldn't reach WHOOP"],
+	["WHOOP's rate limit was reached", "WHOOP's rate limit was reached"],
+	["WHOOP refused this server's app credentials", "WHOOP refused the server's app credentials"],
+	['WHOOP refused the request', 'WHOOP refused the request'],
+	["WHOOP's answer to", "WHOOP's answer was cut off"],
+	['Unexpected answer from WHOOP', 'WHOOP answered something unexpected'],
+];
+
+/** A tool error in this script's words: the server's text can quote WHOOP, and the report goes into a public issue. */
 function toolError(text) {
-	const status = /\banswered (\d{3})\b/.exec(text)?.[1];
-	return `${firstClause(text).split(/\s*\(/)[0]}${status ? ` (HTTP ${status})` : ''}`;
+	const message = text.replace(/^Error:\s*/, '');
+	const known = KNOWN_ERRORS.find(([start]) => message.startsWith(start));
+	if (!known) return "one this check doesn't know; the server's log has it";
+	const status = /^[^:]*\banswered (\d{3})\b/.exec(message)?.[1];
+	return `${known[1]}${status ? ` (HTTP ${status})` : ''}`;
 }
 
 const report = [];
@@ -138,7 +154,8 @@ try {
 	const accessToken = await signIn();
 	const { serverInfo } = await rpc(accessToken, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'live-check', version: '0' } });
 	const mainVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-	report.push(`Server version ${serverInfo?.version ?? 'unknown'}${serverInfo?.version === mainVersion ? '' : ` (this checkout is ${mainVersion}: the server hasn't updated yet, so the check covers the older version)`}.`);
+	const version = /^\d+\.\d+\.\d+$/.test(serverInfo?.version) ? serverInfo.version : 'unknown';
+	report.push(`Server version ${version}${version === mainVersion ? '' : ` (this checkout is ${mainVersion}: the server hasn't updated yet, so the check covers the older version)`}.`);
 
 	const answers = [];
 	for (const [tool, args] of QUESTIONS) {

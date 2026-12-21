@@ -110,6 +110,10 @@ type Dated = { start: string; timezone_offset: string };
  * asked for a few days more, so records straddling the cutoff and each recovery's cycle
  * come along; every tool asking for the same days at the same moment makes the same
  * request, which the client then shares.
+ *
+ * There is no last day: a record can count toward a day after today (an afternoon sleep
+ * after a night shift, a workout before a flight east across the date line), and leaving
+ * it out would hide the user's latest data.
  */
 function period(days: number, now: number): { firstDay: (fetched: Dated[]) => string; query: WhoopQuery } {
 	const since = new Date(now - days * DAY_MS).toISOString().slice(0, 10);
@@ -318,8 +322,8 @@ export function createMcpServer({ client, authStates, redirectUri, whoopConfigur
 					const days = validateDays(typedArgs.days);
 					const { firstDay, query } = period(days, now());
 					const [recoveries, cycles] = await Promise.all([client.recoveries(query), client.cycles(query)]);
-					// A cycle whose dates can't be read dates nothing; its recovery falls back to the day WHOOP scored it.
-					const cyclesById = new Map(cycles.filter(readableCycle).map(cycle => [cycle.id, cycle]));
+					// A cycle whose start can't be read dates nothing; its recovery falls back to the day WHOOP scored it.
+					const cyclesById = new Map(cycles.filter(cycle => readable(cycle.start)).map(cycle => [cycle.id, cycle]));
 					// Days are the user's local days (see days.ts): a recovery belongs to the same day as its cycle.
 					// Without its cycle (not fetched), it's dated by the UTC date WHOOP recorded it.
 					const recoveryDay = (recovery: WhoopRecovery): string => {
@@ -471,9 +475,11 @@ export function createMcpServer({ client, authStates, redirectUri, whoopConfigur
 				case 'get_workouts': {
 					const days = validateDays(typedArgs.days);
 					const { firstDay, query } = period(days, now());
-					const fetchedWorkouts = await client.workouts(query);
+					// The latest cycle knows the user's clock now, even when the last workout was before a flight or a
+					// clock change. It only helps to place the period, so the workouts are answered without it too.
+					const [fetchedWorkouts, latestCycle] = await Promise.all([client.workouts(query), client.cycles({ limit: 1 }).catch(() => [])]);
 					const unreadable = fetchedWorkouts.filter(workout => !readable(workout.start, workout.end)).length;
-					const first = firstDay(fetchedWorkouts);
+					const first = firstDay([...fetchedWorkouts, ...latestCycle]);
 					const workouts = fetchedWorkouts
 						.filter(workout => readable(workout.start, workout.end) && startDayOf(workout) >= first)
 						.sort(newestFirst(startDayOf));

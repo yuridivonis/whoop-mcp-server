@@ -1,6 +1,8 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -103,7 +105,7 @@ describe('the live check script', () => {
 		assert.doesNotMatch(report, /All clear/);
 	});
 
-	it('reports a tool error by the server\'s own first words only', async t => {
+	it('names a tool error in its own words, with the HTTP status', async t => {
 		const failing = await startTestServer();
 		t.after(() => failing.close());
 		failing.db.saveTokens({ access_token: 'whoop-access', refresh_token: 'whoop-refresh', expires_at: Date.now() + HOUR });
@@ -111,8 +113,8 @@ describe('the live check script', () => {
 
 		const { status, out, report } = await run(failing, {});
 		assert.equal(status, 1, out);
-		assert.match(report, /- get_today: the tool answered an error: WHOOP is unavailable right now \(HTTP 503\)$/m, "the server's own first words, and the status");
-		assert.doesNotMatch(out, /Error: Error|\. Try again/, 'not the word Error alone, and nothing past the first clause');
+		assert.match(report, /- get_today: the tool answered an error: WHOOP is unavailable \(HTTP 503\)$/m);
+		assert.doesNotMatch(out, /Error: |Try again|right now/, "nothing of the server's own text");
 	});
 
 	it("keeps WHOOP's own error text out of the report", async t => {
@@ -123,8 +125,44 @@ describe('the live check script', () => {
 
 		const { status, out, report } = await run(refused, {});
 		assert.equal(status, 1, out);
-		assert.match(report, /- get_today: the tool answered an error: WHOOP refused this server's app credentials$/m);
+		assert.match(report, /- get_today: the tool answered an error: WHOOP refused the server's app credentials$/m);
 		assert.doesNotMatch(out, /invalid_client/, 'the code came from WHOOP');
+	});
+
+	it("reports nothing of an error it doesn't know, and follows no redirect", async t => {
+		// A stand-in for the server: it signs anyone in, then fails in ways the real one shouldn't.
+		let redirectToken = false;
+		let redirected = 0;
+		const stub = createServer((req, res) => {
+			const json = (body: object, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+			let body = '';
+			req.on('data', chunk => { body += chunk; });
+			req.on('end', () => {
+				if (req.url === '/register') return json({ client_id: 'c' }, 201);
+				if (req.url === '/authorize') return res.writeHead(302, { Location: 'http://localhost:9999/oauth/callback?code=the-code' }).end();
+				if (req.url === '/elsewhere') { redirected++; return json({ access_token: 't' }); }
+				if (req.url === '/token') return redirectToken ? res.writeHead(307, { Location: '/elsewhere' }).end() : json({ access_token: 't' });
+				const { method, params } = JSON.parse(body) as { method: string; params: { name?: string } };
+				if (method === 'initialize') return json({ result: { serverInfo: { version: 'recovery 41%' } } });
+				if (params.name === 'get_today') return json({ error: { code: -32603, message: 'recovery 42% broke it' } });
+				return json({ result: { isError: true, content: [{ type: 'text', text: 'Error: recovery 43% (sleep-501) is odd' }] } });
+			});
+		});
+		await new Promise<void>(resolve => { stub.listen(0, '127.0.0.1', resolve); });
+		t.after(() => stub.close());
+		const env = { LIVE_CHECK_URL: `http://127.0.0.1:${(stub.address() as AddressInfo).port}`, LIVE_CHECK_PASSWORD: PASSWORD };
+
+		const { status, out } = await script(env);
+		assert.equal(status, 1, out);
+		assert.match(out, /- get_today: tools\/call answered a JSON-RPC error \(-32603\)$/m);
+		assert.match(out, /- get_workouts \(7 days\): the tool answered an error: one this check doesn't know; the server's log has it$/m);
+		assert.doesNotMatch(out, /4[123]%|sleep-501/);
+
+		redirectToken = true;
+		const second = await script(env);
+		assert.equal(second.status, 2, second.out);
+		assert.match(second.out, /token exchange answered 307/);
+		assert.equal(redirected, 0, 'the code was not sent on');
 	});
 
 	it('compares the same table in both periods when the week has only naps', async t => {

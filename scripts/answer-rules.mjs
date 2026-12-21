@@ -16,7 +16,8 @@ export function tables(text) {
 	const lines = text.split('\n');
 	for (let i = 0; i < lines.length; i++) {
 		if (!lines[i].startsWith('| ') || !/^\|[-|]+\|$/.test(lines[i + 1] ?? '')) continue;
-		const cells = line => line.slice(1, -1).split(' | ').map(cell => cell.trim());
+		// As Markdown reads it: every pipe starts a new cell, unless it's escaped.
+		const cells = line => line.trimEnd().slice(1, -1).split(/(?<!\\)\|/).map(cell => cell.trim());
 		const header = cells(lines[i]);
 		const rows = [];
 		for (let j = i + 2; j < lines.length && lines[j].startsWith('| '); j++) rows.push(cells(lines[j]));

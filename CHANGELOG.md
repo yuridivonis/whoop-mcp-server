@@ -2,9 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.5.2] - 2026-10-05
+## [1.5.2] - 2026-12-21
 
-Days are counted the way you count them. Nothing to do when upgrading: redeploy, or let Railway's auto updates do it.
+Days are counted the way you count them, and the server's dependencies are up to date with their security fixes. Nothing to do when upgrading: redeploy, or let Railway's auto updates do it.
+
+### Security
+
+- **Security fixes in the packages the server is built on.** The one that matters here is `body-parser` (CVE-2026-111181): per its advisory, a single malformed compressed request can crash a server that reads requests before checking the password, as this one does. The MCP SDK, zod, proxy-addr, hono, `@hono/node-server`, ip-address, fast-uri, qs and cross-spawn are updated too, and the image is built on a newer Node 24 base.
 
 ### Fixed
 

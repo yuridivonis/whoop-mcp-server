@@ -145,7 +145,8 @@ describe('the live check script', () => {
 				const { method, params } = JSON.parse(body) as { method: string; params: { name?: string } };
 				if (method === 'initialize') return json({ result: { serverInfo: { version: 'recovery 41%' } } });
 				if (params.name === 'get_today') return json({ error: { code: -32603, message: 'recovery 42% broke it' } });
-				return json({ result: { isError: true, content: [{ type: 'text', text: 'Error: recovery 43% (sleep-501) is odd' }] } });
+				if (params.name === 'get_workouts') return json({ result: { isError: true, content: [{ type: 'text', text: 'Error: recovery 43% (sleep-501) is odd' }] } });
+				return json({ result: { isError: true, content: [{ type: 'text', text: "Error: WHOOP refused this server's app credentials (sleep-501 answered 444). Check them." }] } });
 			});
 		});
 		await new Promise<void>(resolve => { stub.listen(0, '127.0.0.1', resolve); });
@@ -156,7 +157,8 @@ describe('the live check script', () => {
 		assert.equal(status, 1, out);
 		assert.match(out, /- get_today: tools\/call answered a JSON-RPC error \(-32603\)$/m);
 		assert.match(out, /- get_workouts \(7 days\): the tool answered an error: one this check doesn't know; the server's log has it$/m);
-		assert.doesNotMatch(out, /4[123]%|sleep-501/);
+		assert.match(out, /- get_strain_history \(7 days\): the tool answered an error: WHOOP refused the server's app credentials$/m);
+		assert.doesNotMatch(out, /4[123]%|sleep-501|444/, 'a number WHOOP sent is not an HTTP status');
 
 		redirectToken = true;
 		const second = await script(env);
@@ -176,6 +178,46 @@ describe('the live check script', () => {
 
 		const { status, out } = await run(napper, {});
 		assert.equal(status, 0, out);
+	});
+
+	it("doesn't take a recovery the longer question dates differently for a missing row", async t => {
+		// Synced today, scored for a night 31 days back. The 7-day question doesn't find its cycle and dates it
+		// today in UTC; the 30-day one finds the cycle once it is within its few days more, outside the period.
+		const synced = await startTestServer();
+		t.after(() => synced.close());
+		synced.db.saveTokens({ access_token: 'whoop-access', refresh_token: 'whoop-refresh', expires_at: Date.now() + HOUR });
+		const late = day(31);
+		const today = day(0);
+		synced.whoop.records.cycles.push(today.cycle, late.cycle);
+		synced.whoop.records.sleeps.push(today.sleep, late.sleep);
+		synced.whoop.records.recoveries.push(today.recovery, { ...late.recovery, created_at: new Date(Date.now() - 60_000).toISOString() });
+
+		const { status, out } = await run(synced, {});
+		assert.equal(status, 0, out);
+	});
+
+	it('still notices a row dated in UTC that goes missing from the longer answer', async t => {
+		const answers = (days?: number) => `# Workouts\n\n| Date | Start |\n|---|---|\n| Mon, Oct 5 | 08:00 |\n${days === 7 ? '| Sun, Oct 4 (UTC) | 08:00 |\n' : ''}`;
+		const stub = createServer((req, res) => {
+			const json = (body: object, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+			let body = '';
+			req.on('data', chunk => { body += chunk; });
+			req.on('end', () => {
+				if (req.url === '/register') return json({ client_id: 'c' }, 201);
+				if (req.url === '/authorize') return res.writeHead(302, { Location: 'http://localhost:9999/oauth/callback?code=the-code' }).end();
+				if (req.url === '/token') return json({ access_token: 't' });
+				const { method, params } = JSON.parse(body) as { method: string; params: { arguments?: { days?: number } } };
+				if (method === 'initialize') return json({ result: { serverInfo: { version: '1.0.0' } } });
+				return json({ result: { content: [{ type: 'text', text: answers(params.arguments?.days) }] } });
+			});
+		});
+		await new Promise<void>(resolve => { stub.listen(0, '127.0.0.1', resolve); });
+		t.after(() => stub.close());
+
+		const { status, out } = await script({ LIVE_CHECK_URL: `http://127.0.0.1:${(stub.address() as AddressInfo).port}`, LIVE_CHECK_PASSWORD: PASSWORD });
+		assert.equal(status, 1, out);
+		assert.deepEqual(out.match(/get_\w+ \(30 days\): fewer rows than the 7-day answer/g),
+			['get_sleep_analysis', 'get_strain_history', 'get_workouts'].map(tool => `${tool} (30 days): fewer rows than the 7-day answer`), 'all but the recoveries');
 	});
 
 	it('refuses to send the password over plain http to another computer', async () => {

@@ -18,6 +18,11 @@ function warnIfUnreadable(offset: string | null): void {
 	process.stderr.write(`Unrecognised Whoop timezone offset ${JSON.stringify(String(offset).slice(0, 20))}; dating days in UTC instead.\n`);
 }
 
+/** Whether WHOOP says which timezone a record is from, in a form that can be read. Without it, the record is dated in UTC. */
+export function hasOffset(offset: string | null | undefined): boolean {
+	return Boolean(offset) && parseOffset(offset ?? null) !== null;
+}
+
 /** The local date (YYYY-MM-DD) of a UTC timestamp. */
 export function localDate(iso: string, offset: string | null): string {
 	warnIfUnreadable(offset);

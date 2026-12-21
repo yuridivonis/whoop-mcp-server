@@ -3,7 +3,7 @@
  * nothing hidden. A missing value prints as "–"; a zero prints as a zero.
  */
 import { parseOffset, timeAsleepMilli } from '@yuridivonis/whoop-client';
-import { localDate, localTime, wakeDay } from './days.js';
+import { hasOffset, localDate, localTime, wakeDay } from './days.js';
 import type { WhoopCycle, WhoopRecovery, WhoopSleep, WhoopWorkout } from '@yuridivonis/whoop-client';
 
 export const MISSING = '–';
@@ -109,10 +109,10 @@ export function averageLine(label: string, values: (number | null | undefined)[]
 	return `- **${label}**: ${value == null ? MISSING : format(value)}${count}\n`;
 }
 
-/** The day a record counts toward, marked "(UTC)" when its offset can't be read. */
+/** The day a record counts toward, marked "(UTC)" when its offset is missing or can't be read. */
 export function dayOf(start: string, offset: string, wake = true): string {
 	const day = wake ? wakeDay(start, offset) : localDate(start, offset);
-	return parseOffset(offset) === null ? `${formatDate(day)} (UTC)` : formatDate(day);
+	return hasOffset(offset) ? formatDate(day) : `${formatDate(day)} (UTC)`;
 }
 
 /** "Wed, Sep 30 23:10 → Thu, Oct 1 06:40 (UTC+08:00)". */

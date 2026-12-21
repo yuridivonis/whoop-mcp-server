@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.5.3] - 2026-12-21
+
+Small corrections to which days an answer covers. Nothing to do when upgrading: redeploy, or let Railway's auto updates do it.
+
+### Fixed
+
+- **Every tool agrees on what day it is for you.** After a flight or a clock change, the recovery, sleep and strain answers could still go by the timezone of your last night while the workouts answer already knew the new one, so a 1-day question late in the evening could miss today. They all go by your latest record of any kind now. This asks WHOOP for up to two small extra answers after your own, and waits at most 3 seconds for them.
+- **A recovery dated in UTC is no longer left out just after midnight.** One without its cycle is dated by the UTC day WHOOP recorded it, and is now held against the period in UTC too.
+- **A record WHOOP sends without a timezone is marked "(UTC)",** like one whose timezone can't be read.
+- **An answer with nothing in it asks WHOOP for nothing more.**
+
+### Changed
+
+- **The project's own checks are stricter** (nothing changes in a deployment): the answer rules notice a table without a proper separator line and dates the wrong way round across New Year; the comparison with WHOOP's OpenAPI spec reads every part of a schema that extends another; and the weekly check no longer reports a recovery that two questions date differently, only names an HTTP status the WHOOP client gave, and runs without package install scripts or a stored GitHub token.
+
 ## [1.5.2] - 2026-12-21
 
 Days are counted the way you count them, and the server's dependencies are up to date with their security fixes. Nothing to do when upgrading: redeploy, or let Railway's auto updates do it.

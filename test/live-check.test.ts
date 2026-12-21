@@ -5,10 +5,11 @@ import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { WhoopCycle, WhoopRecovery, WhoopSleep, WhoopWorkout } from '@yuridivonis/whoop-client';
 import { PASSWORD, startTestServer, type TestServer } from './helpers.js';
 
-const SCRIPT = new URL('../scripts/live-check.mjs', import.meta.url).pathname;
+const SCRIPT = fileURLToPath(new URL('../scripts/live-check.mjs', import.meta.url));
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
@@ -110,8 +111,42 @@ describe('the live check script', () => {
 
 		const { status, out, report } = await run(failing, {});
 		assert.equal(status, 1, out);
-		assert.match(report, /- get_today: the tool answered an error: WHOOP is unavailable right now \(/, "the server's own first words");
+		assert.match(report, /- get_today: the tool answered an error: WHOOP is unavailable right now \(HTTP 503\)$/m, "the server's own first words, and the status");
 		assert.doesNotMatch(out, /Error: Error|\. Try again/, 'not the word Error alone, and nothing past the first clause');
+	});
+
+	it("keeps WHOOP's own error text out of the report", async t => {
+		const refused = await startTestServer();
+		t.after(() => refused.close());
+		refused.db.saveTokens({ access_token: 'whoop-access', refresh_token: 'whoop-refresh', expires_at: Date.now() - HOUR });
+		refused.whoop.refuseClientWith = 401;
+
+		const { status, out, report } = await run(refused, {});
+		assert.equal(status, 1, out);
+		assert.match(report, /- get_today: the tool answered an error: WHOOP refused this server's app credentials$/m);
+		assert.doesNotMatch(out, /invalid_client/, 'the code came from WHOOP');
+	});
+
+	it('compares the same table in both periods when the week has only naps', async t => {
+		const napper = await startTestServer();
+		t.after(() => napper.close());
+		napper.db.saveTokens({ access_token: 'whoop-access', refresh_token: 'whoop-refresh', expires_at: Date.now() + HOUR });
+		const older = day(20);
+		napper.whoop.records.cycles.push(day(0).cycle, older.cycle);
+		napper.whoop.records.recoveries.push(day(0).recovery, older.recovery);
+		napper.whoop.records.sleeps.push({ ...day(1).sleep, nap: true }, { ...day(2).sleep, nap: true }, older.sleep);
+
+		const { status, out } = await run(napper, {});
+		assert.equal(status, 0, out);
+	});
+
+	it('refuses to send the password over plain http to another computer', async () => {
+		for (const address of ['http://whoop.example.com', 'http://localhost.example.com', 'whoop.example.com']) {
+			const { status, out } = await script({ LIVE_CHECK_URL: address, LIVE_CHECK_PASSWORD: PASSWORD });
+			assert.equal(status, 2, out);
+			assert.match(out, /must be an https:\/\/ address/);
+			assert.doesNotMatch(out, new RegExp(PASSWORD));
+		}
 	});
 
 	it('does nothing without a server to ask', async () => {

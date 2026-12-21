@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+# One run at a time, and one job after the other: two reports filed at once would each open an issue.
+concurrency:
+  group: live-check
+
 jobs:
   openapi:
     name: WHOOP's API spec matches the client's types
@@ -43,13 +47,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ ! -f drift-report.txt ]; then echo "The check failed before it could compare anything." > drift-report.txt; fi
           if grep -q '^DRIFT' drift-report.txt; then title="WHOOP's API spec no longer matches the client's types"; else title="The WHOOP API spec check could not run"; fi
           { echo "## $title"; echo; echo '```'; cat drift-report.txt; echo '```'; } > report.md
           scripts/live-check-issue.sh report.md
 
   answers:
     name: Real answers from the test server
-    if: github.repository == 'yuridivonis/whoop-mcp-server'
+    needs: openapi
+    if: ${{ !cancelled() && github.repository == 'yuridivonis/whoop-mcp-server' }}
     runs-on: ubuntu-24.04
     # Up to 13 requests of at most 60 s each; a timed-out job would skip the issue step.
     timeout-minutes: 20

@@ -37,6 +37,7 @@ describe('the answer rules', () => {
 		assert.deepEqual(problems('Recovery: undefined%'), ['contains "undefined"']);
 		assert.deepEqual(problems('HRV -0 ms'), ['contains a negative zero like "-0" or "-0.0"']);
 		assert.deepEqual(problems('Skin temp -0.0 °C'), ['contains a negative zero like "-0" or "-0.0"']);
+		assert.deepEqual(problems('- **Skin temperature**: -0.0°C'), ['contains a negative zero like "-0" or "-0.0"'], 'right before a unit');
 		assert.deepEqual(problems('Skin temp -0.4 °C, −0.4 °C, a 10-0 week'), [], 'a negative value is not a negative zero; 10-0 is not a zero');
 		assert.deepEqual(problems('Steps: N/A today'), ['contains "N/A"']);
 		assert.deepEqual(problems('Woke on Invalid Date'), ['contains "Invalid Date"']);
@@ -46,6 +47,7 @@ describe('the answer rules', () => {
 
 	it('catch a ragged table, an empty cell, and a legend glued to a table', () => {
 		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Sat, Oct 4 | 45 | extra |'), ['table at line 1: row 1 has 3 cells, the header 2']);
+		assert.deepEqual(problems('| Date | HRV |\n|---|\n| Sat, Oct 4 | 45 |'), ['table at line 1: the separator has 1 columns, the header 2'], 'Markdown would not show it as a table');
 		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Sat, Oct 4 |  |'), ['an empty table cell']);
 		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Sat, Oct 4 | 45 |\n🟢 legend'), ['line 4 follows a table without a blank line']);
 		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Sat, Oct 4 | 45 |\n\n🟢 legend'), []);
@@ -57,6 +59,8 @@ describe('the answer rules', () => {
 		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Thu, Jan 1 | 45 |\n| Wed, Dec 31 | 45 |'), []);
 		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Sun, Mar 1 | 45 |\n| Tue, Dec 2 | 45 |'), [], 'a 90-day period across the year with January unworn');
 		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Sun, Mar 1 | 45 |\n| Tue, Jun 2 | 45 |'), ['table at line 1: dates are not newest first (row 2)']);
+		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Tue, Mar 31 | 45 |\n| Thu, Oct 1 | 45 |'), ['table at line 1: dates are not newest first (row 2)'], 'six months apart is not a period across the year');
+		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Fri, Jan 2 | 45 |\n| Wed, Dec 31 | 45 |\n| Thu, Jan 1 | 45 |\n| Tue, Dec 30 | 45 |'), ['table at line 1: dates are not newest first (row 3)'], 'New Year comes once');
 		assert.deepEqual(problems('| Date | HRV |\n|---|---|\n| Sat, Oct 4 (day in progress) | 45 |\n| Fri, Oct 3 (UTC) | 45 |'), []);
 	});
 });

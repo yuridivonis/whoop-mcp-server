@@ -30,6 +30,11 @@ const MAP = {
 	ZoneDurations: 'WhoopWorkout.score.zone_durations',
 	UserBasicProfile: 'WhoopProfile',
 	UserBodyMeasurement: 'WhoopBodyMeasurement',
+	// The list envelopes: without next_token the client would stop after one page.
+	PaginatedCycleResponse: 'WhoopPage',
+	PaginatedSleepResponse: 'WhoopPage',
+	RecoveryCollection: 'WhoopPage',
+	WorkoutCollection: 'WhoopPage',
 };
 
 const ts = createRequire(import.meta.url)('typescript');

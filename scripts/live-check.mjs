@@ -35,6 +35,16 @@ if (!base || !password) {
 	process.exit(0);
 }
 
+/** The password goes to this address, so it must be encrypted on the way, as the server's own PUBLIC_URL must be. */
+function safeAddress(address) {
+	const url = URL.canParse(address) ? new URL(address) : null;
+	return url?.protocol === 'https:' || (url?.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
+}
+if (!safeAddress(base)) {
+	console.log('LIVE_CHECK_URL must be an https:// address (http:// only on this computer): nothing was sent.');
+	process.exit(2);
+}
+
 function timed(url, init) {
 	return fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
 }
@@ -99,14 +109,27 @@ async function rpc(accessToken, method, params) {
 	return message.result;
 }
 
-/** Row count of an answer's first table: a 30-day answer must have at least a 7-day answer's rows. */
-function firstTableRows(text) {
-	return tables(text)[0]?.rows.length ?? 0;
+/**
+ * Whether a 30-day answer lacks rows its 7-day answer has, in the week's first table. The
+ * month's table is the one with the same first two columns: a week of naps alone starts
+ * with the naps table, a month with the nights.
+ */
+function fewerRows(month, week) {
+	const [first] = tables(week);
+	if (!first) return false;
+	const same = tables(month).find(({ header }) => header[0] === first.header[0] && header[1] === first.header[1]);
+	return (same?.rows.length ?? 0) < first.rows.length;
 }
 
 /** An error message's first clause: the server's own words, never a body WHOOP or anyone else sent. */
 function firstClause(text) {
 	return text.replace(/^Error:\s*/, '').split('\n')[0].split(/:\s|:$|\.\s/)[0].slice(0, 120);
+}
+
+/** A tool error's own words. What it puts in brackets can come from WHOOP, so only an HTTP status is kept from there. */
+function toolError(text) {
+	const status = /\banswered (\d{3})\b/.exec(text)?.[1];
+	return `${firstClause(text).split(/\s*\(/)[0]}${status ? ` (HTTP ${status})` : ''}`;
 }
 
 const report = [];
@@ -129,7 +152,7 @@ try {
 		}
 		const text = result.content?.[0]?.text ?? '';
 		if (result.isError) {
-			found.push(`${label}: the tool answered an error: ${firstClause(text)}`);
+			found.push(`${label}: the tool answered an error: ${toolError(text)}`);
 			continue;
 		}
 		if (NOT_CONNECTED.test(text)) {
@@ -145,7 +168,7 @@ try {
 	}
 	for (const month of answers.filter(a => a.days === 30)) {
 		const week = answers.find(a => a.tool === month.tool && a.days === 7);
-		if (week && firstTableRows(month.text) < firstTableRows(week.text)) found.push(`${month.label}: fewer rows than the 7-day answer`);
+		if (week && fewerRows(month.text, week.text)) found.push(`${month.label}: fewer rows than the 7-day answer`);
 	}
 	report.push(`${answers.length} of ${QUESTIONS.length} answers received; ${found.length === 0 ? 'the rules pass on all of them' : `${found.length} problem(s)`}.`);
 } catch (error) {

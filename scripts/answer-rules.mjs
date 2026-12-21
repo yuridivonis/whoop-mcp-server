@@ -10,7 +10,7 @@ export const FORBIDDEN_CELLS = ['NaN', 'undefined', 'null', 'N/A', 'Invalid Date
 
 const MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 
-/** The Markdown tables in an answer: header cells and rows of cells. */
+/** The Markdown tables in an answer: header cells, how many columns the separator line has, and rows of cells. */
 export function tables(text) {
 	const found = [];
 	const lines = text.split('\n');
@@ -20,16 +20,20 @@ export function tables(text) {
 		const header = cells(lines[i]);
 		const rows = [];
 		for (let j = i + 2; j < lines.length && lines[j].startsWith('| '); j++) rows.push(cells(lines[j]));
-		found.push({ header, rows, line: i + 1 });
+		found.push({ header, separators: lines[i + 1].slice(1, -1).split('|').length, rows, line: i + 1 });
 		i += 1 + rows.length;
 	}
 	return found;
 }
 
-/** "Thu, Oct 1" (with any suffix such as "(UTC)" or "(day in progress)") as a comparable month-day number, or null. */
-function monthDay(cell) {
+const DAYS_IN_YEAR = 366;
+/** The longest period a tool covers (90 days), and a day's slack for the leap day. */
+const LONGEST_PERIOD = 91;
+
+/** "Thu, Oct 1" (with any suffix such as "(UTC)" or "(day in progress)") as its day in a leap year, or null: the answers don't name the year. */
+function dayOfYear(cell) {
 	const match = /^\w{3}, (\w{3}) (\d{1,2})/.exec(cell);
-	return match ? MONTHS[match[1]] * 100 + Number(match[2]) : null;
+	return match && match[1] in MONTHS ? (Date.UTC(2024, MONTHS[match[1]], Number(match[2])) - Date.UTC(2024, 0, 1)) / 86_400_000 : null;
 }
 
 /**
@@ -44,18 +48,20 @@ export function problems(text) {
 		const token = new RegExp(`(^|[\\s|(])${bad.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}(?=$|[\\s|)%,.])`, 'm');
 		if (token.test(text)) found.push(`contains "${bad}"`);
 	}
-	if (/(^|[\s|(])-0(\.0+)?(?=$|[\s|)%,]|\.(?!\d))/m.test(text)) found.push('contains a negative zero like "-0" or "-0.0"');
+	if (/(^|[\s|(])-0(\.0+)?(?=$|[\s|)%,°]|\.(?!\d))/m.test(text)) found.push('contains a negative zero like "-0" or "-0.0"');
 	if (/\|[ \t]*\|/.test(text)) found.push('an empty table cell');
 	for (const table of tables(text)) {
+		if (table.separators !== table.header.length) found.push(`table at line ${table.line}: the separator has ${table.separators} columns, the header ${table.header.length}`);
 		for (const [n, row] of table.rows.entries()) {
 			if (row.length !== table.header.length) found.push(`table at line ${table.line}: row ${n + 1} has ${row.length} cells, the header ${table.header.length}`);
 		}
 		// Dates descend within a table (allowing the same day twice: two workouts, a night and a nap).
-		const days = table.rows.map(row => monthDay(row[0])).filter(value => value !== null);
+		const days = table.rows.map(row => dayOfYear(row[0])).filter(value => value !== null);
+		let yearsBack = 0;
 		for (let i = 1; i < days.length; i++) {
-			// The one allowed increase is a year boundary: a period of up to 90 days can step from
-			// January to March back into October to December.
-			if (days[i] > days[i - 1] && !(days[i] >= 900 && days[i - 1] < 300)) {
+			// The one allowed increase is New Year, once, when the table still spans no more than the longest period.
+			if (days[i] > days[i - 1]) yearsBack++;
+			if (yearsBack > 0 && days[0] - days[i] + yearsBack * DAYS_IN_YEAR > LONGEST_PERIOD) {
 				found.push(`table at line ${table.line}: dates are not newest first (row ${i + 1})`);
 				break;
 			}

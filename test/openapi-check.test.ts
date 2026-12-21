@@ -4,10 +4,11 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
-const SCRIPT = new URL('../scripts/check-whoop-openapi.mjs', import.meta.url).pathname;
-const TYPES = new URL('../packages/whoop-client/src/types.ts', import.meta.url).pathname;
+const SCRIPT = fileURLToPath(new URL('../scripts/check-whoop-openapi.mjs', import.meta.url));
+const TYPES = fileURLToPath(new URL('../packages/whoop-client/src/types.ts', import.meta.url));
 
 // The same map the script holds, so the fixture below mirrors the client's types exactly.
 const MAP: Record<string, string> = {
@@ -15,6 +16,7 @@ const MAP: Record<string, string> = {
 	Sleep: 'WhoopSleep', SleepScore: 'WhoopSleep.score', SleepStageSummary: 'WhoopSleep.score.stage_summary', SleepNeeded: 'WhoopSleep.score.sleep_needed',
 	WorkoutV2: 'WhoopWorkout', WorkoutScore: 'WhoopWorkout.score', ZoneDurations: 'WhoopWorkout.score.zone_durations',
 	UserBasicProfile: 'WhoopProfile', UserBodyMeasurement: 'WhoopBodyMeasurement',
+	PaginatedCycleResponse: 'WhoopPage', PaginatedSleepResponse: 'WhoopPage', RecoveryCollection: 'WhoopPage', WorkoutCollection: 'WhoopPage',
 };
 
 /** The field names at `path` ("Interface.prop.prop") as types.ts currently declares them. */
@@ -54,7 +56,7 @@ describe('the WHOOP OpenAPI drift check', () => {
 	it('passes when every schema has exactly the fields the client declares', () => {
 		const { status, out } = run(matchingSpec());
 		assert.equal(status, 0, out);
-		assert.match(out, /OK: 13 WHOOP schemas match/);
+		assert.match(out, /OK: 17 WHOOP schemas match/);
 	});
 
 	it('fails, naming each difference, when WHOOP adds a field, drops one, or drops a whole schema', () => {
@@ -62,11 +64,13 @@ describe('the WHOOP OpenAPI drift check', () => {
 		spec.components.schemas.Recovery.properties.new_metric = { type: 'number' };
 		delete spec.components.schemas.SleepStageSummary.properties.disturbance_count;
 		delete spec.components.schemas.UserBodyMeasurement;
+		delete spec.components.schemas.WorkoutCollection.properties.next_token;
 		const { status, out } = run(spec);
 		assert.equal(status, 1);
 		assert.match(out, /DRIFT Recovery\.new_metric: WHOOP sends it, WhoopRecovery lacks it/);
 		assert.match(out, /DRIFT WhoopSleep\.score\.stage_summary\.disturbance_count: declared, but not in WHOOP's SleepStageSummary/);
 		assert.match(out, /DRIFT UserBodyMeasurement: no longer in WHOOP's spec/);
-		assert.match(out, /3 difference\(s\)/);
+		assert.match(out, /DRIFT WhoopPage\.next_token: declared, but not in WHOOP's WorkoutCollection/, 'without it, the client stops after one page');
+		assert.match(out, /4 difference\(s\)/);
 	});
 });

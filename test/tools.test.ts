@@ -326,6 +326,13 @@ describe('stdio mode', () => {
 });
 
 /** A synthetic night and its recovery, dated `daysAgo` days back: asleep 23:00–07:00 in Singapore. */
+/** An hour's run starting at `start`, recorded in the timezone `offset`. */
+function addRun(whoop: { records: { workouts: WhoopWorkout[] } }, id: string, start: string, offset: string): void {
+	const end = new Date(Date.parse(start) + HOUR).toISOString();
+	whoop.records.workouts.push({ id, user_id: 1, created_at: end, updated_at: end, start, end, timezone_offset: offset, sport_name: 'running', score_state: 'SCORED',
+		score: { strain: 5, average_heart_rate: 100, max_heart_rate: 120, kilojoule: 500, percent_recorded: 100 } });
+}
+
 function night(daysAgo: number, recoveryScore: number): { cycle: WhoopCycle; sleep: WhoopSleep; recovery: WhoopRecovery } {
 	const start = new Date(utcMidnight(-daysAgo - 1) + 15 * HOUR).toISOString();
 	const end = new Date(utcMidnight(-daysAgo - 1) + 23 * HOUR).toISOString();
@@ -412,6 +419,31 @@ describe('live data', () => {
 		assert.doesNotMatch(week, new RegExp(label(utcMidnight(-6))), 'the day before the week');
 		assert.equal((await call('get_strain_history', { days: 7 })).text.match(/^\| (?!Date|-)/gm)?.length, 6);
 		assert.equal((await call('get_sleep_analysis', { days: 7 })).text.match(/^\| (?!Date|-)/gm)?.length, 6 * 2, 'nights in both tables');
+	});
+
+	it('reads today once, on the clock the user is on now, when the clocks changed during the period', async t => {
+		// 23:30 on Nov 2 in New York, a day after the clocks went back: the week starts on Oct 27, which was
+		// still at -04:00. Read at that older offset, "now" would already be Nov 3 and Oct 27 would drop out.
+		const { whoop, call } = await connect(t, { now: () => Date.parse('2026-11-03T04:30:00Z') });
+		addRun(whoop, 'before the week', '2026-10-26T12:00:00Z', '-04:00');
+		addRun(whoop, 'first day', '2026-10-27T12:00:00Z', '-04:00');
+		addRun(whoop, 'today', '2026-11-02T13:00:00Z', '-05:00');
+
+		const { text } = await call('get_workouts', { days: 7 });
+		assert.match(text, /\| Tue, Oct 27 \|/, 'the first day of the week');
+		assert.doesNotMatch(text, /Oct 26/, 'the day before it');
+		assert.match(text, /## Totals \(2 workouts\)/);
+	});
+
+	it('lists rows by the day they show, also across the date line', async t => {
+		// A morning run in Tokyo on Oct 2, then a flight east: the run in Honolulu came later, and shows Oct 1.
+		const { whoop, call } = await connect(t, { now: () => Date.parse('2026-10-02T12:00:00Z') });
+		addRun(whoop, 'tokyo', '2026-10-01T22:00:00Z', '+09:00');
+		addRun(whoop, 'honolulu', '2026-10-02T08:00:00Z', '-10:00');
+
+		const { text } = await call('get_workouts', { days: 7 });
+		assert.ok(text.indexOf('Fri, Oct 2') < text.indexOf('Thu, Oct 1'), text);
+		assert.deepEqual(problems(text), []);
 	});
 
 	it("dates a recovery by its cycle's local wake day, not by the UTC day WHOOP recorded it", async t => {
@@ -683,5 +715,25 @@ describe('the sleep need, unscorable records, dating fallbacks and unreadable da
 		assert.equal(isError, false);
 		assert.match(text, /^# Workouts \(Last 7 Days\)\n\n1 record skipped \(unreadable dates\)\.\n\n\| Date/);
 		assert.match(text, /## Totals \(1 workouts\)/);
+	});
+
+	it('leaves out records with no dates at all the same way, in every tool that takes days', async t => {
+		const { whoop, call } = await connect(t);
+		const [a, b] = [night(0, 70), night(1, 60)];
+		addNights(whoop, [a, b]);
+		addRun(whoop, 'fine', a.sleep.end, '+08:00');
+		addRun(whoop, 'broken', a.sleep.end, '+08:00');
+		// Left out of the answer only: the fake still needs the date to find the record.
+		const drop = (record: object, field: string) => Object.assign(record, { toJSON: () => ({ ...record, [field]: undefined }) });
+		drop(whoop.records.workouts[1], 'start');
+		drop(b.sleep, 'start');
+		drop(b.cycle, 'start');
+		drop(b.recovery, 'created_at');
+		for (const tool of ['get_workouts', 'get_sleep_analysis', 'get_strain_history', 'get_recovery_trends']) {
+			const { text, isError } = await call(tool, { days: 7 });
+			assert.equal(isError, false, `${tool}: ${text}`);
+			assert.match(text, /\n\n1 record skipped \(unreadable dates\)\.\n\n/, tool);
+			assert.match(text, /^\| \w{3}, /m, `${tool} still lists the others`);
+		}
 	});
 });

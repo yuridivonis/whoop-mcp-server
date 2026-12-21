@@ -67,9 +67,14 @@ export function strainZone(strain: number): string {
 	return 'Light (0-9)';
 }
 
-/** Whether WHOOP's timestamps on a record can be read; one that can't is left out and counted. */
+/** Whether the timestamps a record needs are there and can be read; a record that fails is left out and counted. */
 export function readable(...timestamps: (string | null | undefined)[]): boolean {
-	return timestamps.every(value => value == null || Number.isFinite(Date.parse(value)));
+	return timestamps.every(value => value != null && Number.isFinite(Date.parse(value)));
+}
+
+/** The same for a cycle, whose end is missing while the day is in progress. */
+export function readableCycle(cycle: { start: string; end?: string | null }): boolean {
+	return readable(cycle.start, cycle.end ?? cycle.start);
 }
 
 /** What a record without a score is doing: still being scored, beyond scoring, or a state WHOOP added since (shown in its own words). */

@@ -196,6 +196,30 @@ describe('the live check script', () => {
 		assert.equal(status, 0, out);
 	});
 
+	it('still notices a row dated in UTC that goes missing from the longer answer', async t => {
+		const answers = (days?: number) => `# Workouts\n\n| Date | Start |\n|---|---|\n| Mon, Oct 5 | 08:00 |\n${days === 7 ? '| Sun, Oct 4 (UTC) | 08:00 |\n' : ''}`;
+		const stub = createServer((req, res) => {
+			const json = (body: object, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+			let body = '';
+			req.on('data', chunk => { body += chunk; });
+			req.on('end', () => {
+				if (req.url === '/register') return json({ client_id: 'c' }, 201);
+				if (req.url === '/authorize') return res.writeHead(302, { Location: 'http://localhost:9999/oauth/callback?code=the-code' }).end();
+				if (req.url === '/token') return json({ access_token: 't' });
+				const { method, params } = JSON.parse(body) as { method: string; params: { arguments?: { days?: number } } };
+				if (method === 'initialize') return json({ result: { serverInfo: { version: '1.0.0' } } });
+				return json({ result: { content: [{ type: 'text', text: answers(params.arguments?.days) }] } });
+			});
+		});
+		await new Promise<void>(resolve => { stub.listen(0, '127.0.0.1', resolve); });
+		t.after(() => stub.close());
+
+		const { status, out } = await script({ LIVE_CHECK_URL: `http://127.0.0.1:${(stub.address() as AddressInfo).port}`, LIVE_CHECK_PASSWORD: PASSWORD });
+		assert.equal(status, 1, out);
+		assert.deepEqual(out.match(/get_\w+ \(30 days\): fewer rows than the 7-day answer/g),
+			['get_sleep_analysis', 'get_strain_history', 'get_workouts'].map(tool => `${tool} (30 days): fewer rows than the 7-day answer`), 'all but the recoveries');
+	});
+
 	it('refuses to send the password over plain http to another computer', async () => {
 		for (const address of ['http://whoop.example.com', 'http://localhost.example.com', 'whoop.example.com']) {
 			const { status, out } = await script({ LIVE_CHECK_URL: address, LIVE_CHECK_PASSWORD: PASSWORD });

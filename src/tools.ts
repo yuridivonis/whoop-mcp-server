@@ -4,7 +4,6 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import {
 	WhoopAuthError,
 	WhoopError,
-	parseOffset,
 	timeAsleepMilli,
 	type WhoopClient,
 	type WhoopQuery,
@@ -14,7 +13,7 @@ import {
 } from '@yuridivonis/whoop-client';
 import type { PendingAuthStates } from './auth-states.js';
 import type { UpdateChecker } from './updates.js';
-import { localDate, localTime, wakeDay } from './days.js';
+import { hasOffset, localDate, localTime, wakeDay } from './days.js';
 import {
 	MISSING, averageLine, cycleView, dayOf, distance, formatDate, formatDuration, mean, num, recoveryView, recoveryZone,
 	readable, readableCycle, scoreStateLabel, sleepView, span, sportName, strainZone, table, workoutView,
@@ -100,11 +99,6 @@ const CYCLE_LEAD_DAYS = 3;
 /** What dates a record: its start, and the timezone offset it was recorded in. */
 type Dated = { start: string; timezone_offset: string };
 
-/** Whether a record says which timezone it was recorded in. One that doesn't is dated in UTC. */
-function hasOffset(record: Dated): boolean {
-	return Boolean(record.timezone_offset) && parseOffset(record.timezone_offset) !== null;
-}
-
 /**
  * The period the tools that take days cover: the user's last `days` local days, today
  * included. A record is in the period when the day it counts toward (the wake day for
@@ -128,10 +122,10 @@ function period(days: number, now: number): { covers: (known: Dated[]) => (day: 
 	return {
 		covers: known => {
 			const [newest] = known
-				.filter(record => readable(record.start) && hasOffset(record))
+				.filter(record => readable(record.start) && hasOffset(record.timezone_offset))
 				.sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
 			const [first, firstInUtc] = [firstDay(newest?.timezone_offset ?? null), firstDay(null)];
-			return (day, datedBy) => day >= (datedBy && hasOffset(datedBy) ? first : firstInUtc);
+			return (day, datedBy) => day >= (hasOffset(datedBy?.timezone_offset) ? first : firstInUtc);
 		},
 		query: { start: new Date(Date.parse(since) - CYCLE_LEAD_DAYS * DAY_MS).toISOString() },
 	};
@@ -140,24 +134,29 @@ function period(days: number, now: number): { covers: (known: Dated[]) => (day: 
 /** How long an answer waits for the records that only help to place its period. */
 const CLOCK_WAIT_MS = 3_000;
 
+/** How many of each kind to look through: the newest record may lack its offset. */
+const CLOCK_RECORDS = 5;
+
 /**
- * The latest record of each of these kinds. With the tool's own records they tell the user's
- * clock now, the same for every tool, even when the last workout or sleep was before a flight
- * or a clock change. Never fails: a kind WHOOP refuses or is slow to send is left out.
+ * The latest records of these kinds. With the tool's own records they tell the user's clock
+ * now, the same for every tool, even when the last workout or sleep was before a flight or a
+ * clock change. Asked for only once the tool has its own records, so they never take the
+ * last request WHOOP's rate limit allows from the data the user asked for. Never fails: a
+ * kind WHOOP refuses, garbles or is slow to send is left out.
  */
 async function latestOf(client: WhoopClient, ...kinds: ('cycles' | 'sleeps' | 'workouts')[]): Promise<Dated[]> {
 	const latest = await Promise.all(kinds.map(async (kind): Promise<Dated[]> => {
 		let timer: NodeJS.Timeout | undefined;
 		const tooLate = new Promise<Dated[]>(resolve => { timer = setTimeout(() => resolve([]), CLOCK_WAIT_MS); });
 		try {
-			return await Promise.race([client[kind]({ limit: 1 }), tooLate]);
+			return await Promise.race([client[kind]({ limit: CLOCK_RECORDS }), tooLate]);
 		} catch {
 			return [];
 		} finally {
 			clearTimeout(timer);
 		}
 	}));
-	return latest.flat();
+	return latest.flat().filter(Boolean);
 }
 
 const wakeDayOf = (record: Dated): string => wakeDay(record.start, record.timezone_offset);
@@ -351,7 +350,6 @@ export function createMcpServer({ client, authStates, redirectUri, whoopConfigur
 				case 'get_recovery_trends': {
 					const days = validateDays(typedArgs.days);
 					const { covers, query } = period(days, now());
-					const latest = latestOf(client, 'sleeps', 'workouts');
 					const [recoveries, cycles] = await Promise.all([client.recoveries(query), client.cycles(query)]);
 					// A cycle whose start can't be read dates nothing; its recovery falls back to the day WHOOP scored it.
 					const cyclesById = new Map(cycles.filter(cycle => readable(cycle.start)).map(cycle => [cycle.id, cycle]));
@@ -361,8 +359,8 @@ export function createMcpServer({ client, authStates, redirectUri, whoopConfigur
 						const cycle = cyclesById.get(recovery.cycle_id);
 						return cycle ? wakeDayOf(cycle) : recovery.created_at.slice(0, 10);
 					};
-					// With nothing to list, there's no period to place and nothing to wait for (here and in the tools below).
-					const inPeriod = covers(recoveries.length === 0 ? [] : [...cycles, ...await latest]);
+					// With nothing to list, there's no period to place (here and in the tools below).
+					const inPeriod = covers(recoveries.length === 0 ? [] : [...cycles, ...await latestOf(client, 'sleeps', 'workouts')]);
 					const unreadable = recoveries.filter(recovery => !readable(recovery.created_at)).length;
 					// Newest day first, whenever WHOOP recorded it: a late sync still lands under its own day.
 					const byDay = (a: WhoopRecovery, b: WhoopRecovery): number =>
@@ -405,10 +403,9 @@ export function createMcpServer({ client, authStates, redirectUri, whoopConfigur
 					const days = validateDays(typedArgs.days);
 					const { covers, query } = period(days, now());
 					// A night counts toward the day the user woke up; a nap toward the day it started.
-					const latest = latestOf(client, 'cycles', 'workouts');
 					const fetched = await client.sleeps(query);
 					const unreadable = fetched.filter(sleep => !readable(sleep.start, sleep.end)).length;
-					const inPeriod = covers(fetched.length === 0 ? [] : [...fetched, ...await latest]);
+					const inPeriod = covers(fetched.length === 0 ? [] : [...fetched, ...await latestOf(client, 'cycles', 'workouts')]);
 					const all = fetched
 						.filter(sleep => readable(sleep.start, sleep.end) && inPeriod(sleepDayOf(sleep), sleep))
 						.sort(newestFirst(sleepDayOf));
@@ -472,10 +469,9 @@ export function createMcpServer({ client, authStates, redirectUri, whoopConfigur
 				case 'get_strain_history': {
 					const days = validateDays(typedArgs.days);
 					const { covers, query } = period(days, now());
-					const latest = latestOf(client, 'sleeps', 'workouts');
 					const fetchedCycles = await client.cycles(query);
 					const unreadable = fetchedCycles.filter(cycle => !readableCycle(cycle)).length;
-					const inPeriod = covers(fetchedCycles.length === 0 ? [] : [...fetchedCycles, ...await latest]);
+					const inPeriod = covers(fetchedCycles.length === 0 ? [] : [...fetchedCycles, ...await latestOf(client, 'sleeps', 'workouts')]);
 					const rows = fetchedCycles
 						.filter(cycle => readableCycle(cycle) && inPeriod(wakeDayOf(cycle), cycle))
 						.sort(newestFirst(wakeDayOf))
@@ -509,10 +505,9 @@ export function createMcpServer({ client, authStates, redirectUri, whoopConfigur
 				case 'get_workouts': {
 					const days = validateDays(typedArgs.days);
 					const { covers, query } = period(days, now());
-					const latest = latestOf(client, 'cycles', 'sleeps');
 					const fetchedWorkouts = await client.workouts(query);
 					const unreadable = fetchedWorkouts.filter(workout => !readable(workout.start, workout.end)).length;
-					const inPeriod = covers(fetchedWorkouts.length === 0 ? [] : [...fetchedWorkouts, ...await latest]);
+					const inPeriod = covers(fetchedWorkouts.length === 0 ? [] : [...fetchedWorkouts, ...await latestOf(client, 'cycles', 'sleeps')]);
 					const workouts = fetchedWorkouts
 						.filter(workout => readable(workout.start, workout.end) && inPeriod(startDayOf(workout), workout))
 						.sort(newestFirst(startDayOf));

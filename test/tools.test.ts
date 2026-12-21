@@ -483,15 +483,14 @@ describe('live data', () => {
 		assert.doesNotMatch(text, /70%/, "Oct 5 in Singapore was yesterday");
 	});
 
-	it('says there is nothing without waiting for the records that place the period', async t => {
+	it('says there is nothing without asking for the records that place the period', async t => {
 		const { whoop, call } = await connect(t);
-		t.mock.timers.enable({ apis: ['setTimeout'] }); // never advanced: an answer that waits never comes
-		whoop.stallOn = '/v2/cycle';
 		assert.match((await call('get_workouts', { days: 7 })).text, /^No workouts recorded/);
 		assert.match((await call('get_sleep_analysis', { days: 7 })).text, /^No sleep data/);
-		whoop.stallOn = '/v2/activity/workout';
 		assert.match((await call('get_strain_history', { days: 7 })).text, /^No strain data/);
 		assert.match((await call('get_recovery_trends', { days: 7 })).text, /^No recovery data/);
+		assert.deepEqual(whoop.requests.map(url => url.pathname.replace(/^.*\/v2/, '')).sort(),
+			['/activity/sleep', '/activity/workout', '/cycle', '/cycle', '/recovery'], 'only what each question is about');
 	});
 
 	it("doesn't take the user's clock from a record without an offset", async t => {
@@ -500,6 +499,27 @@ describe('live data', () => {
 		addRun(whoop, 'monday', '2026-10-05T12:00:00Z', '-04:00');
 		addRun(whoop, 'no offset', '2026-10-05T23:00:00Z', '');
 		assert.match((await call('get_workouts', { days: 1 })).text, /\| Mon, Oct 5 \| 08:00 \|/);
+		assert.match((await call('get_workouts', { days: 2 })).text, /\| Mon, Oct 5 \(UTC\) \| 23:00 \|/, 'and its own day says so');
+	});
+
+	it('finds the clock behind records without an offset or without anything', async t => {
+		// 21:00 on Oct 5 in New York. The newest sleep lacks its offset and one entry is null; the sleep before
+		// them has -04:00, and the last workout is from Tokyo, where it's Oct 6.
+		const { whoop, call } = await connect(t, { now: () => Date.parse('2026-10-06T01:00:00Z') });
+		const { cycle, sleep } = night(0, 70);
+		whoop.records.cycles.push({ ...cycle, start: '2026-10-05T03:00:00Z', end: null, timezone_offset: '' });
+		const nap = { ...sleep, nap: true };
+		whoop.records.sleeps.push(
+			{ ...nap, id: 'known', start: '2026-10-05T17:00:00Z', end: '2026-10-05T17:30:00Z', timezone_offset: '-04:00' },
+			{ ...nap, id: 'no offset', start: '2026-10-05T20:00:00Z', end: '2026-10-05T20:30:00Z', timezone_offset: '' },
+			Object.assign({ ...nap, id: 'nothing', start: '2026-10-05T21:00:00Z' }, { toJSON: () => null }),
+		);
+		whoop.records.cycles.push({ ...cycle, id: 2, start: '2026-10-04T14:00:00Z', end: '2026-10-05T03:00:00Z', timezone_offset: '-04:00' });
+		addRun(whoop, 'tokyo', '2026-10-03T22:00:00Z', '+09:00');
+
+		const { text, isError } = await call('get_strain_history', { days: 2 });
+		assert.equal(isError, false, text);
+		assert.match(text, /\| Sun, Oct 4 \|/, 'yesterday in New York');
 	});
 
 	it('answers with the workouts when WHOOP never sends the latest cycle', async t => {
@@ -627,9 +647,7 @@ describe('live data', () => {
 		const reply = await call('get_workouts');
 		assert.equal(reply.text, 'Whoop authorization expired. Use the get_auth_url tool to reconnect.');
 		assert.equal(reply.isError, false);
-		// The workouts, and the latest cycle and sleep that place the period.
-		for (const path of ['/v2/activity/workout', '/v2/cycle', '/v2/activity/sleep']) assert.equal(whoop.count(path), 2, `${path}: one retry after the refresh, never more`);
-		assert.equal(whoop.requests.length, 6);
+		assert.equal(whoop.requests.length, 2, 'one retry after the refresh, never more');
 	});
 
 	it('says WHOOP is unavailable instead of showing older data, and logs it', async t => {

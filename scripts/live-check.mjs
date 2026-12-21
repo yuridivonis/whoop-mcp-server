@@ -113,15 +113,15 @@ async function rpc(accessToken, method, params) {
 /**
  * Whether a 30-day answer lacks rows its 7-day answer has, in the week's first table. The
  * month's table is the one with the same first two columns: a week of naps alone starts
- * with the naps table, a month with the nights. Rows dated in UTC aren't counted: a recovery
- * is dated that way when its cycle is older than the question asked for, and by its own day,
+ * with the naps table, a month with the nights. Recoveries dated in UTC aren't counted: one is
+ * dated that way when its cycle is older than the question asked for, and by its own day,
  * which may be outside the period, when a longer question finds the cycle.
  */
-function fewerRows(month, week) {
+function fewerRows(tool, month, week) {
 	const [first] = tables(week);
 	if (!first) return false;
 	const same = tables(month).find(({ header }) => header[0] === first.header[0] && header[1] === first.header[1]);
-	const count = table => table?.rows.filter(([date]) => !date.includes('(UTC)')).length ?? 0;
+	const count = table => table?.rows.filter(([date]) => tool !== 'get_recovery_trends' || !date.includes('(UTC)')).length ?? 0;
 	return count(same) < count(first);
 }
 
@@ -191,7 +191,7 @@ try {
 	}
 	for (const month of answers.filter(a => a.days === 30)) {
 		const week = answers.find(a => a.tool === month.tool && a.days === 7);
-		if (week && fewerRows(month.text, week.text)) found.push(`${month.label}: fewer rows than the 7-day answer`);
+		if (week && fewerRows(month.tool, month.text, week.text)) found.push(`${month.label}: fewer rows than the 7-day answer`);
 	}
 	report.push(`${answers.length} of ${QUESTIONS.length} answers received; ${found.length === 0 ? 'the rules pass on all of them' : `${found.length} problem(s)`}.`);
 } catch (error) {

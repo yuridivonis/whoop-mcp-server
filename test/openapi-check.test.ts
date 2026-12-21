@@ -99,6 +99,15 @@ describe('the WHOOP OpenAPI drift check', () => {
 		assert.match(out, /1 difference\(s\)/);
 	});
 
+	it('keeps the inherited fields of an object that an extension only refines', () => {
+		const spec = matchingSpec();
+		const base = spec.components.schemas.Recovery;
+		spec.components.schemas.RecoveryBase = base;
+		spec.components.schemas.Recovery = { allOf: [ref('RecoveryBase'), { properties: { score: { properties: { hrv_rmssd_milli: { minimum: 0 } } } } }] } as never;
+		const { status, out } = run(spec);
+		assert.equal(status, 0, out);
+	});
+
 	it('follows the endpoints, so a replaced schema is noticed while the old one is still in the spec', () => {
 		const spec = matchingSpec();
 		const { strain: _, ...score } = spec.components.schemas.WorkoutScore.properties;

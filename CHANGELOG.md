@@ -4,13 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [1.5.3] - 2026-12-21
 
-Three small corrections to which days an answer covers. Nothing to do when upgrading: redeploy, or let Railway's auto updates do it.
+Small corrections to which days an answer covers. Nothing to do when upgrading: redeploy, or let Railway's auto updates do it.
 
 ### Fixed
 
-- **Every tool agrees on what day it is for you.** After a flight or a clock change, the recovery, sleep and strain answers could still go by the timezone of your last night while the workouts answer already knew the new one, so a 1-day question late in the evening could miss today. They all go by your latest record of any kind now. This asks WHOOP for up to two small extra answers, and waits at most 3 seconds for them.
+- **Every tool agrees on what day it is for you.** After a flight or a clock change, the recovery, sleep and strain answers could still go by the timezone of your last night while the workouts answer already knew the new one, so a 1-day question late in the evening could miss today. They all go by your latest record of any kind now. This asks WHOOP for up to two small extra answers after your own, and waits at most 3 seconds for them.
 - **A recovery dated in UTC is no longer left out just after midnight.** One without its cycle is dated by the UTC day WHOOP recorded it, and is now held against the period in UTC too.
-- **An answer with nothing in it comes back at once,** without waiting for the records that only place the period.
+- **A record WHOOP sends without a timezone is marked "(UTC)",** like one whose timezone can't be read.
+- **An answer with nothing in it asks WHOOP for nothing more.**
 
 ### Changed
 

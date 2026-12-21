@@ -74,12 +74,16 @@ const referenced = node => node?.$ref?.split('/').pop();
 function properties(node) {
 	if (node?.$ref) return properties(components.schemas?.[referenced(node)]);
 	const parts = [...(node?.allOf ?? []).map(properties), node?.properties].filter(Boolean);
-	return parts.length > 0 ? Object.assign({}, ...parts) : undefined;
+	if (parts.length === 0) return undefined;
+	const joined = {};
+	// A field two parts describe has what both say about it, so it's an allOf in turn.
+	for (const [field, schema] of parts.flatMap(Object.entries)) joined[field] = field in joined ? { allOf: [joined[field], schema] } : schema;
+	return joined;
 }
 
 /** The name to report a schema by: its own, the one it extends, or where it was found. */
 function nameOf(node, where) {
-	return referenced(node) ?? node?.allOf?.map(referenced).find(Boolean) ?? where;
+	return referenced(node) ?? node?.allOf?.map(part => nameOf(part)).find(Boolean) ?? where;
 }
 
 /** Compares a schema's fields with the type at `path` in types.ts, then the objects nested in both. */
